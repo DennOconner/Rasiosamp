@@ -1,0 +1,23 @@
+name: Build WideFix
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ambil header AML
+        run: |
+          git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git aml
+          d=$(dirname "$(find aml -name amlmod.h | head -1)")
+          mkdir -p jni/include/mod
+          cp "$d"/* jni/include/mod/
+
+      - name: Build
+        run: $ANDROID_NDK_LATEST_HOME/ndk-build -j4
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libWideFix
+          path: libs/armeabi-v7a/libWideFix.so
