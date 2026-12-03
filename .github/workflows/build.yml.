@@ -11,11 +11,11 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git aml
           d=$(dirname "$(find aml -name amlmod.h | head -1)")
-          mkdir -p jni/include/mod
-          cp "$d"/* jni/include/mod/
+          mkdir -p include/mod
+          cp "$d"/* include/mod/
 
       - name: Build
-        run: $ANDROID_NDK_LATEST_HOME/ndk-build -j4
+        run: $ANDROID_NDK_LATEST_HOME/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk -j4
 
       - uses: actions/upload-artifact@v4
         with:
