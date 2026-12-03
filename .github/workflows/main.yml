@@ -12,7 +12,7 @@ jobs:
           git clone --depth 1 https://github.com/RusJJ/AndroidModLoader.git aml
           d=$(dirname "$(find aml -name amlmod.h | head -1)")
           mkdir -p include/mod
-          cp "$d"/* include/mod/
+          cp -r "$d"/. include/mod/
 
       - name: Build
         run: $ANDROID_NDK_LATEST_HOME/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk -j4
