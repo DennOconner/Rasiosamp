@@ -30,7 +30,7 @@ DECL_HOOK(void, CalculateAspectRatio)
     CalculateAspectRatio();
     if (pAspectRatio)
     {
-        *pAspectRatio = 16.0f / 9.0f;
+        *pAspectRatio = 3.0f;
     }
 }
 
