@@ -4,14 +4,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-MYMOD(net.kamu.widescreen, WideFix, 2.1, KamuDev)
+MYMOD(net.kamu.widescreen, WideFix, 2.2, KamuDev)
 
 #define BASEDIR  "/storage/emulated/0/Android/data/com.sampmobilerp.game/files/"
 #define LOGFILE  BASEDIR "WideFix_log.txt"
 #define INIFILE  BASEDIR "WideFix.ini"
-
-#define GL_SCISSOR_TEST     0x0C11
-#define GL_COLOR_BUFFER_BIT 0x4000
 
 static void FileLog(const char* msg)
 {
@@ -68,24 +65,22 @@ static void LoadConfig()
 }
 
 // ---------- Fungsi game ----------
+struct CRect { float left, bottom, right, top; };
+struct CRGBA { unsigned char r, g, b, a; };
+
 typedef void (*fn_iiii)(int, int, int, int);
-typedef void (*fn_u)(unsigned);
-typedef void (*fn_ffff)(float, float, float, float);
 typedef int  (*fn_int)();
+typedef void (*fn_rect)(const CRect&, const CRGBA&);
 
 static void* hGTASA = nullptr;
 static float* pAspectRatio = nullptr;
-static fn_iiii emu_glViewport, emu_glScissor;
-static fn_u emu_glClear, emu_glEnable, emu_glDisable;
-static fn_ffff emu_glClearColor;
+static fn_iiii emu_glViewport;
+static fn_rect DrawRect;
 static fn_int OS_ScreenGetWidth, OS_ScreenGetHeight;
 
-static void ClearBar(int x, int y, int w, int h)
-{
-    if (w <= 0 || h <= 0) return;
-    emu_glScissor(x, y, w, h);
-    emu_glClear(GL_COLOR_BUFFER_BIT);
-}
+// Area 3D (dihitung ulang tiap frame)
+static int gRX = 0, gRW = 0, gRY = 0, gRH = 0, gW = 0, gH = 0;
+static bool gActive = false;
 
 DECL_HOOK(void, CalculateAspectRatio)
 {
@@ -93,8 +88,7 @@ DECL_HOOK(void, CalculateAspectRatio)
     if (cfgEnabled && pAspectRatio) *pAspectRatio = cfgAspect;
 }
 
-// Hanya adegan 3D yang dipersempit. HUD dan tombol digambar belakangan
-// di layar penuh, jadi tidak tertimpa layar hitam.
+// Hanya adegan 3D yang dipersempit lewat viewport.
 DECL_HOOK(void, RenderScene, bool flag)
 {
     int W = OS_ScreenGetWidth();
@@ -109,7 +103,7 @@ DECL_HOOK(void, RenderScene, bool flag)
         logCount++;
     }
 
-    // Pengaman: ukuran tidak masuk akal -> jangan diubah
+    gActive = false;
     if (!cfgEnabled || W < 320 || H < 240 || W > 8000 || H > 8000)
     {
         RenderScene(flag);
@@ -119,12 +113,12 @@ DECL_HOOK(void, RenderScene, bool flag)
     float screenAspect = (float)W / (float)H;
     int rx = 0, ry = 0, rw = W, rh = H;
 
-    if (screenAspect > cfgAspect + 0.01f)       // bar kiri/kanan
+    if (screenAspect > cfgAspect + 0.01f)
     {
         rw = (int)(H * cfgAspect);
         rx = (W - rw) / 2;
     }
-    else if (screenAspect < cfgAspect - 0.01f)  // bar atas/bawah
+    else if (screenAspect < cfgAspect - 0.01f)
     {
         rh = (int)(W / cfgAspect);
         ry = (H - rh) / 2;
@@ -132,47 +126,55 @@ DECL_HOOK(void, RenderScene, bool flag)
 
     if (pAspectRatio) *pAspectRatio = cfgAspect;
 
-    // 1) cat area hitam
-    emu_glEnable(GL_SCISSOR_TEST);
-    emu_glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    ClearBar(0, 0, rx, H);                 // kiri
-    ClearBar(rx + rw, 0, W - (rx + rw), H); // kanan
-    ClearBar(0, 0, W, ry);                 // bawah
-    ClearBar(0, ry + rh, W, H - (ry + rh)); // atas
+    gRX = rx; gRY = ry; gRW = rw; gRH = rh; gW = W; gH = H;
+    gActive = true;
 
-    // 2) batasi adegan 3D ke area tengah
-    emu_glScissor(rx, ry, rw, rh);
     emu_glViewport(rx, ry, rw, rh);
-
     RenderScene(flag);
+    emu_glViewport(0, 0, W, H);   // HUD dan tombol kembali ke layar penuh
+}
 
-    // 3) kembalikan ke layar penuh untuk HUD dan tombol
-    emu_glViewport(0, 0, W, H);
-    emu_glScissor(0, 0, W, H);
-    emu_glDisable(GL_SCISSOR_TEST);
+// Gambar bar hitam SEBELUM HUD, jadi HUD dan tombol tetap di atasnya.
+DECL_HOOK(void, Render2dStuff)
+{
+    if (gActive && DrawRect)
+    {
+        CRGBA black = { 0, 0, 0, 255 };
+        float W = (float)gW, H = (float)gH;
+        if (gRX > 0)
+        {
+            CRect l = { 0.0f, H, (float)gRX, 0.0f };
+            DrawRect(l, black);
+            CRect r = { (float)(gRX + gRW), H, W, 0.0f };
+            DrawRect(r, black);
+        }
+        if (gRY > 0)
+        {
+            CRect t = { 0.0f, (float)gRY, W, 0.0f };
+            DrawRect(t, black);
+            CRect bt = { 0.0f, H, W, (float)(gRY + gRH) };
+            DrawRect(bt, black);
+        }
+    }
+    Render2dStuff();
 }
 
 extern "C" void OnModLoad()
 {
-    FileLog("== WideFix v2.1 ==");
+    FileLog("== WideFix v2.2 ==");
     LoadConfig();
     FileLog(cfgEnabled ? "Config: aktif" : "Config: mati");
 
     hGTASA = aml->GetLibHandle("libGTASA.so");
     if (!hGTASA) { FileLog("ERROR: libGTASA.so tidak ditemukan"); return; }
 
-    pAspectRatio      = (float*)aml->GetSym(hGTASA, "_ZN5CDraw15ms_fAspectRatioE");
-    emu_glViewport    = (fn_iiii)aml->GetSym(hGTASA, "_Z14emu_glViewportiiii");
-    emu_glScissor     = (fn_iiii)aml->GetSym(hGTASA, "_Z13emu_glScissoriiii");
-    emu_glClear       = (fn_u)aml->GetSym(hGTASA, "_Z11emu_glClearj");
-    emu_glEnable      = (fn_u)aml->GetSym(hGTASA, "_Z12emu_glEnablej");
-    emu_glDisable     = (fn_u)aml->GetSym(hGTASA, "_Z13emu_glDisablej");
-    emu_glClearColor  = (fn_ffff)aml->GetSym(hGTASA, "_Z16emu_glClearColorffff");
+    pAspectRatio       = (float*)aml->GetSym(hGTASA, "_ZN5CDraw15ms_fAspectRatioE");
+    emu_glViewport     = (fn_iiii)aml->GetSym(hGTASA, "_Z14emu_glViewportiiii");
+    DrawRect           = (fn_rect)aml->GetSym(hGTASA, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
     OS_ScreenGetWidth  = (fn_int)aml->GetSym(hGTASA, "_Z17OS_ScreenGetWidthv");
     OS_ScreenGetHeight = (fn_int)aml->GetSym(hGTASA, "_Z18OS_ScreenGetHeightv");
 
-    if (!pAspectRatio || !emu_glViewport || !emu_glScissor || !emu_glClear ||
-        !emu_glEnable || !emu_glDisable || !emu_glClearColor ||
+    if (!pAspectRatio || !emu_glViewport || !DrawRect ||
         !OS_ScreenGetWidth || !OS_ScreenGetHeight)
     {
         FileLog("ERROR: ada simbol yang tidak ditemukan, mod dimatikan");
@@ -182,5 +184,6 @@ extern "C" void OnModLoad()
 
     HOOKSYM(CalculateAspectRatio, hGTASA, "_ZN5CDraw20CalculateAspectRatioEv");
     HOOKSYM(RenderScene, hGTASA, "_Z11RenderSceneb");
+    HOOKSYM(Render2dStuff, hGTASA, "_Z13Render2dStuffv");
     FileLog("Hook terpasang - SELESAI");
 }
