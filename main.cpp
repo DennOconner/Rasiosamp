@@ -3,20 +3,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <dlfcn.h>
 
-MYMOD(net.kamu.widescreen, WideFix, 2.0, KamuDev)
+MYMOD(net.kamu.widescreen, WideFix, 2.1, KamuDev)
 
 #define BASEDIR  "/storage/emulated/0/Android/data/com.sampmobilerp.game/files/"
 #define LOGFILE  BASEDIR "WideFix_log.txt"
 #define INIFILE  BASEDIR "WideFix.ini"
 
-// Konstanta OpenGL ES
-#define GL_VIEWPORT          0x0BA2
-#define GL_SCISSOR_BOX       0x0C10
-#define GL_SCISSOR_TEST      0x0C11
-#define GL_COLOR_CLEAR_VALUE 0x0C22
-#define GL_COLOR_BUFFER_BIT  0x4000
+#define GL_SCISSOR_TEST     0x0C11
+#define GL_COLOR_BUFFER_BIT 0x4000
 
 static void FileLog(const char* msg)
 {
@@ -52,8 +47,7 @@ static void LoadConfig()
             fprintf(f, "[WideFix]\n");
             fprintf(f, "; 1 = aktif, 0 = mati\n");
             fprintf(f, "Enabled=1\n");
-            fprintf(f, "; Rasio area game: bisa 16:9, 4:3, 21:9, atau angka seperti 1.7778\n");
-            fprintf(f, "; Sisa layar di kiri/kanan (atau atas/bawah) jadi hitam\n");
+            fprintf(f, "; Rasio area game: 16:9, 4:3, 21:9, atau angka seperti 1.7778\n");
             fprintf(f, "AspectRatio=16:9\n");
             fclose(f);
         }
@@ -73,28 +67,24 @@ static void LoadConfig()
     fclose(f);
 }
 
-// ---------- GL ----------
+// ---------- Fungsi game ----------
 typedef void (*fn_iiii)(int, int, int, int);
-typedef void (*fn_geti)(unsigned, int*);
-typedef void (*fn_getf)(unsigned, float*);
 typedef void (*fn_u)(unsigned);
-typedef unsigned char (*fn_isen)(unsigned);
-typedef void (*fn_clrc)(float, float, float, float);
+typedef void (*fn_ffff)(float, float, float, float);
+typedef int  (*fn_int)();
 
 static void* hGTASA = nullptr;
 static float* pAspectRatio = nullptr;
-static fn_iiii emu_glViewport = nullptr, emu_glScissor = nullptr;
-static fn_geti glGetIntegerv_ = nullptr;
-static fn_getf glGetFloatv_ = nullptr;
-static fn_u glClear_ = nullptr, glEnable_ = nullptr, glDisable_ = nullptr;
-static fn_isen glIsEnabled_ = nullptr;
-static fn_clrc glClearColor_ = nullptr;
+static fn_iiii emu_glViewport, emu_glScissor;
+static fn_u emu_glClear, emu_glEnable, emu_glDisable;
+static fn_ffff emu_glClearColor;
+static fn_int OS_ScreenGetWidth, OS_ScreenGetHeight;
 
 static void ClearBar(int x, int y, int w, int h)
 {
     if (w <= 0 || h <= 0) return;
     emu_glScissor(x, y, w, h);
-    glClear_(GL_COLOR_BUFFER_BIT);
+    emu_glClear(GL_COLOR_BUFFER_BIT);
 }
 
 DECL_HOOK(void, CalculateAspectRatio)
@@ -104,56 +94,51 @@ DECL_HOOK(void, CalculateAspectRatio)
 }
 
 // Hanya adegan 3D yang dipersempit. HUD dan tombol digambar belakangan
-// (Render2dStuff) di layar penuh, jadi tidak tertimpa layar hitam.
+// di layar penuh, jadi tidak tertimpa layar hitam.
 DECL_HOOK(void, RenderScene, bool flag)
 {
-    if (!cfgEnabled || !glGetIntegerv_)
+    int W = OS_ScreenGetWidth();
+    int H = OS_ScreenGetHeight();
+
+    static int logCount = 0;
+    if (logCount < 3)
+    {
+        char b[120];
+        snprintf(b, sizeof(b), "RenderScene #%d layar=%dx%d aspect=%.4f", logCount, W, H, cfgAspect);
+        FileLog(b);
+        logCount++;
+    }
+
+    // Pengaman: ukuran tidak masuk akal -> jangan diubah
+    if (!cfgEnabled || W < 320 || H < 240 || W > 8000 || H > 8000)
     {
         RenderScene(flag);
         return;
     }
 
-    int vp[4], sc[4];
-    float cc[4];
-    glGetIntegerv_(GL_VIEWPORT, vp);
-    glGetIntegerv_(GL_SCISSOR_BOX, sc);
-    glGetFloatv_(GL_COLOR_CLEAR_VALUE, cc);
-    bool scissorWas = glIsEnabled_(GL_SCISSOR_TEST);
-
-    static int logCount = 0;
-    if (logCount < 10)
-    {
-        char b[200];
-        snprintf(b, sizeof(b), "RenderScene #%d flag=%d vp=%d,%d,%d,%d scissor=%d,%d,%d,%d scissorOn=%d",
-                 logCount, (int)flag, vp[0], vp[1], vp[2], vp[3], sc[0], sc[1], sc[2], sc[3], (int)scissorWas);
-        FileLog(b);
-        logCount++;
-    }
-
-    int W = vp[2], H = vp[3];
     float screenAspect = (float)W / (float)H;
-    int rx = vp[0], ry = vp[1], rw = W, rh = H;
+    int rx = 0, ry = 0, rw = W, rh = H;
 
-    if (screenAspect > cfgAspect + 0.01f)       // layar lebih lebar: bar kiri/kanan
+    if (screenAspect > cfgAspect + 0.01f)       // bar kiri/kanan
     {
         rw = (int)(H * cfgAspect);
-        rx = vp[0] + (W - rw) / 2;
+        rx = (W - rw) / 2;
     }
-    else if (screenAspect < cfgAspect - 0.01f)  // layar lebih sempit: bar atas/bawah
+    else if (screenAspect < cfgAspect - 0.01f)  // bar atas/bawah
     {
         rh = (int)(W / cfgAspect);
-        ry = vp[1] + (H - rh) / 2;
+        ry = (H - rh) / 2;
     }
 
     if (pAspectRatio) *pAspectRatio = cfgAspect;
 
     // 1) cat area hitam
-    glEnable_(GL_SCISSOR_TEST);
-    glClearColor_(0.0f, 0.0f, 0.0f, 1.0f);
-    ClearBar(vp[0], vp[1], rx - vp[0], H);                       // kiri
-    ClearBar(rx + rw, vp[1], (vp[0] + W) - (rx + rw), H);        // kanan
-    ClearBar(vp[0], vp[1], W, ry - vp[1]);                       // bawah
-    ClearBar(vp[0], ry + rh, W, (vp[1] + H) - (ry + rh));        // atas
+    emu_glEnable(GL_SCISSOR_TEST);
+    emu_glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    ClearBar(0, 0, rx, H);                 // kiri
+    ClearBar(rx + rw, 0, W - (rx + rw), H); // kanan
+    ClearBar(0, 0, W, ry);                 // bawah
+    ClearBar(0, ry + rh, W, H - (ry + rh)); // atas
 
     // 2) batasi adegan 3D ke area tengah
     emu_glScissor(rx, ry, rw, rh);
@@ -162,42 +147,35 @@ DECL_HOOK(void, RenderScene, bool flag)
     RenderScene(flag);
 
     // 3) kembalikan ke layar penuh untuk HUD dan tombol
-    emu_glViewport(vp[0], vp[1], vp[2], vp[3]);
-    emu_glScissor(sc[0], sc[1], sc[2], sc[3]);
-    if (!scissorWas) glDisable_(GL_SCISSOR_TEST);
-    glClearColor_(cc[0], cc[1], cc[2], cc[3]);
+    emu_glViewport(0, 0, W, H);
+    emu_glScissor(0, 0, W, H);
+    emu_glDisable(GL_SCISSOR_TEST);
 }
 
 extern "C" void OnModLoad()
 {
-    FileLog("== WideFix v2 ==");
+    FileLog("== WideFix v2.1 ==");
     LoadConfig();
     FileLog(cfgEnabled ? "Config: aktif" : "Config: mati");
 
     hGTASA = aml->GetLibHandle("libGTASA.so");
     if (!hGTASA) { FileLog("ERROR: libGTASA.so tidak ditemukan"); return; }
 
-    pAspectRatio = (float*)aml->GetSym(hGTASA, "_ZN5CDraw15ms_fAspectRatioE");
-    emu_glViewport = (fn_iiii)aml->GetSym(hGTASA, "_Z14emu_glViewportiiii");
-    emu_glScissor  = (fn_iiii)aml->GetSym(hGTASA, "_Z13emu_glScissoriiii");
+    pAspectRatio      = (float*)aml->GetSym(hGTASA, "_ZN5CDraw15ms_fAspectRatioE");
+    emu_glViewport    = (fn_iiii)aml->GetSym(hGTASA, "_Z14emu_glViewportiiii");
+    emu_glScissor     = (fn_iiii)aml->GetSym(hGTASA, "_Z13emu_glScissoriiii");
+    emu_glClear       = (fn_u)aml->GetSym(hGTASA, "_Z11emu_glClearj");
+    emu_glEnable      = (fn_u)aml->GetSym(hGTASA, "_Z12emu_glEnablej");
+    emu_glDisable     = (fn_u)aml->GetSym(hGTASA, "_Z13emu_glDisablej");
+    emu_glClearColor  = (fn_ffff)aml->GetSym(hGTASA, "_Z16emu_glClearColorffff");
+    OS_ScreenGetWidth  = (fn_int)aml->GetSym(hGTASA, "_Z17OS_ScreenGetWidthv");
+    OS_ScreenGetHeight = (fn_int)aml->GetSym(hGTASA, "_Z18OS_ScreenGetHeightv");
 
-    void* gl = dlopen("libGLESv2.so", RTLD_NOW);
-    if (gl)
+    if (!pAspectRatio || !emu_glViewport || !emu_glScissor || !emu_glClear ||
+        !emu_glEnable || !emu_glDisable || !emu_glClearColor ||
+        !OS_ScreenGetWidth || !OS_ScreenGetHeight)
     {
-        glGetIntegerv_ = (fn_geti)dlsym(gl, "glGetIntegerv");
-        glGetFloatv_   = (fn_getf)dlsym(gl, "glGetFloatv");
-        glClear_       = (fn_u)dlsym(gl, "glClear");
-        glEnable_      = (fn_u)dlsym(gl, "glEnable");
-        glDisable_     = (fn_u)dlsym(gl, "glDisable");
-        glIsEnabled_   = (fn_isen)dlsym(gl, "glIsEnabled");
-        glClearColor_  = (fn_clrc)dlsym(gl, "glClearColor");
-    }
-
-    if (!pAspectRatio || !emu_glViewport || !emu_glScissor || !gl ||
-        !glGetIntegerv_ || !glGetFloatv_ || !glClear_ || !glEnable_ ||
-        !glDisable_ || !glIsEnabled_ || !glClearColor_)
-    {
-        FileLog("ERROR: ada simbol/fungsi GL yang tidak ditemukan, mod dimatikan");
+        FileLog("ERROR: ada simbol yang tidak ditemukan, mod dimatikan");
         return;
     }
     FileLog("Semua simbol ditemukan");
