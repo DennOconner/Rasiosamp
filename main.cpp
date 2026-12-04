@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-MYMOD(net.kamu.widescreen, WideFix, 2.5, KamuDev)
+MYMOD(net.kamu.widescreen, WideFix, 2.6, KamuDev)
 
 #define BASEDIR  "/storage/emulated/0/Android/data/com.sampmobilerp.game/files/"
 #define LOGFILE  BASEDIR "WideFix_log.txt"
@@ -47,7 +47,7 @@ static void LoadConfig()
             fprintf(f, "Enabled=1\n");
             fprintf(f, "; Rasio area game: 16:9, 4:3, 21:9, atau angka seperti 1.7778\n");
             fprintf(f, "AspectRatio=16:9\n");
-            fprintf(f, "; Percobaan: 1 = coba gambar bar hitam, 0 = aman (bar mengikuti warna langit)\n");
+            fprintf(f, "; Percobaan: 1 = coba gambar bar hitam, 2 = tes kotak warna, 0 = aman (bar mengikuti warna langit)\n");
             fprintf(f, "BlackBars=0\n");
             fclose(f);
         }
@@ -152,7 +152,21 @@ DECL_HOOK(void, Render2dStuff)
         logCount++;
     }
 
-    if (gActive && DrawRect)
+    // Diagnosa: BlackBars=2 menggambar 3 kotak berwarna untuk mengetes cara kerja DrawRect
+    if (cfgBlackBars == 2 && DrawRect)
+    {
+        CRGBA red = { 255, 0, 0, 255 }, green = { 0, 255, 0, 255 }, yellow = { 255, 255, 0, 255 };
+        CRect a = { 100.0f, 300.0f, 300.0f, 100.0f };   // piksel, bottom > top
+        DrawRect(a, red);
+        CRect b = { 400.0f, 400.0f, 600.0f, 600.0f };   // piksel, bottom < top (terbalik)
+        DrawRect(b, green);
+        float sx = 640.0f / (float)(gW > 0 ? gW : 2307), sy = 448.0f / (float)(gH > 0 ? gH : 1080);
+        CRect c = { 800.0f * sx, 300.0f * sy, 1000.0f * sx, 100.0f * sy };  // satuan virtual 640x448
+        DrawRect(c, yellow);
+        if (RenderVertexBuffer) RenderVertexBuffer();
+    }
+
+    if (gActive && DrawRect && cfgBlackBars == 1)
     {
         CRGBA black = { 0, 0, 0, 255 };
         float W = (float)gW, H = (float)gH;
@@ -177,7 +191,7 @@ DECL_HOOK(void, Render2dStuff)
 
 extern "C" void OnModLoad()
 {
-    FileLog("== WideFix v2.5 ==");
+    FileLog("== WideFix v2.6 ==");
     LoadConfig();
     FileLog(cfgEnabled ? "Config: aktif" : "Config: mati");
 
