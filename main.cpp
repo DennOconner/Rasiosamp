@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-MYMOD(net.kamu.widescreen, WideFix, 2.6, KamuDev)
+MYMOD(net.kamu.widescreen, WideFix, 2.7, KamuDev)
 
 #define BASEDIR  "/storage/emulated/0/Android/data/com.sampmobilerp.game/files/"
 #define LOGFILE  BASEDIR "WideFix_log.txt"
@@ -19,7 +19,7 @@ static void FileLog(const char* msg)
 // ---------- Config ----------
 static int   cfgEnabled   = 1;
 static float cfgAspect    = 16.0f / 9.0f;
-static int   cfgBlackBars = 0;   // percobaan: gambar bar hitam (0 = aman)
+static int   cfgBlackBars = 1;   // 1 = bar hitam, 0 = mati
 
 static float ParseAspect(const char* s)
 {
@@ -47,8 +47,8 @@ static void LoadConfig()
             fprintf(f, "Enabled=1\n");
             fprintf(f, "; Rasio area game: 16:9, 4:3, 21:9, atau angka seperti 1.7778\n");
             fprintf(f, "AspectRatio=16:9\n");
-            fprintf(f, "; Percobaan: 1 = coba gambar bar hitam, 2 = tes kotak warna, 0 = aman (bar mengikuti warna langit)\n");
-            fprintf(f, "BlackBars=0\n");
+            fprintf(f, "; 1 = bar hitam di sisi layar, 0 = tanpa bar hitam (bar mengikuti warna langit)\n");
+            fprintf(f, "BlackBars=1\n");
             fclose(f);
         }
         return;
@@ -152,36 +152,24 @@ DECL_HOOK(void, Render2dStuff)
         logCount++;
     }
 
-    // Diagnosa: BlackBars=2 menggambar 3 kotak berwarna untuk mengetes cara kerja DrawRect
-    if (cfgBlackBars == 2 && DrawRect)
+    if (gActive && DrawRect && cfgBlackBars)
     {
-        CRGBA red = { 255, 0, 0, 255 }, green = { 0, 255, 0, 255 }, yellow = { 255, 255, 0, 255 };
-        CRect a = { 100.0f, 300.0f, 300.0f, 100.0f };   // piksel, bottom > top
-        DrawRect(a, red);
-        CRect b = { 400.0f, 400.0f, 600.0f, 600.0f };   // piksel, bottom < top (terbalik)
-        DrawRect(b, green);
-        float sx = 640.0f / (float)(gW > 0 ? gW : 2307), sy = 448.0f / (float)(gH > 0 ? gH : 1080);
-        CRect c = { 800.0f * sx, 300.0f * sy, 1000.0f * sx, 100.0f * sy };  // satuan virtual 640x448
-        DrawRect(c, yellow);
-        if (RenderVertexBuffer) RenderVertexBuffer();
-    }
-
-    if (gActive && DrawRect && cfgBlackBars == 1)
-    {
+        // Hasil tes: game membaca CRect sebagai {kiri, atas, kanan, bawah} dalam piksel,
+        // dengan atas < bawah.
         CRGBA black = { 0, 0, 0, 255 };
         float W = (float)gW, H = (float)gH;
         if (gRX > 0)
         {
-            CRect l = { 0.0f, H, (float)gRX, 0.0f };
+            CRect l = { 0.0f, 0.0f, (float)gRX, H };
             DrawRect(l, black);
-            CRect r = { (float)(gRX + gRW), H, W, 0.0f };
+            CRect r = { (float)(gRX + gRW), 0.0f, W, H };
             DrawRect(r, black);
         }
         if (gRY > 0)
         {
-            CRect t = { 0.0f, (float)gRY, W, 0.0f };
+            CRect t = { 0.0f, 0.0f, W, (float)gRY };
             DrawRect(t, black);
-            CRect bt = { 0.0f, H, W, (float)(gRY + gRH) };
+            CRect bt = { 0.0f, (float)(gRY + gRH), W, H };
             DrawRect(bt, black);
         }
         if (RenderVertexBuffer) RenderVertexBuffer();
@@ -191,7 +179,7 @@ DECL_HOOK(void, Render2dStuff)
 
 extern "C" void OnModLoad()
 {
-    FileLog("== WideFix v2.6 ==");
+    FileLog("== WideFix v2.7 ==");
     LoadConfig();
     FileLog(cfgEnabled ? "Config: aktif" : "Config: mati");
 
@@ -220,7 +208,7 @@ extern "C" void OnModLoad()
         if (DrawRect)
         {
             HOOKSYM(Render2dStuff, hGTASA, "_Z13Render2dStuffv");
-            FileLog("BlackBars aktif (percobaan)");
+            FileLog("BlackBars aktif");
         }
         else FileLog("BlackBars: simbol DrawRect tidak ditemukan");
     }
