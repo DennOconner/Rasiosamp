@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-MYMOD(net.kamu.widescreen, WideFix, 2.4, KamuDev)
+MYMOD(net.kamu.widescreen, WideFix, 2.5, KamuDev)
 
 #define BASEDIR  "/storage/emulated/0/Android/data/com.sampmobilerp.game/files/"
 #define LOGFILE  BASEDIR "WideFix_log.txt"
@@ -17,9 +17,9 @@ static void FileLog(const char* msg)
 }
 
 // ---------- Config ----------
-static int   cfgEnabled = 1;
-static float cfgAspect  = 16.0f / 9.0f;
-static int   cfgBlackBars = 0;   // percobaan: bar hitam sungguhan (0 = aman)
+static int   cfgEnabled   = 1;
+static float cfgAspect    = 16.0f / 9.0f;
+static int   cfgBlackBars = 0;   // percobaan: gambar bar hitam (0 = aman)
 
 static float ParseAspect(const char* s)
 {
@@ -47,7 +47,7 @@ static void LoadConfig()
             fprintf(f, "Enabled=1\n");
             fprintf(f, "; Rasio area game: 16:9, 4:3, 21:9, atau angka seperti 1.7778\n");
             fprintf(f, "AspectRatio=16:9\n");
-            fprintf(f, "; Percobaan: 1 = bar hitam sungguhan, 0 = aman (bar mengikuti warna langit)\n");
+            fprintf(f, "; Percobaan: 1 = coba gambar bar hitam, 0 = aman (bar mengikuti warna langit)\n");
             fprintf(f, "BlackBars=0\n");
             fclose(f);
         }
@@ -69,22 +69,24 @@ static void LoadConfig()
 }
 
 // ---------- Fungsi game ----------
-struct RwRGBA { unsigned char r, g, b, a; };
+struct CRect { float left, bottom, right, top; };
+struct CRGBA { unsigned char r, g, b, a; };
 
 typedef void (*fn_iiii)(int, int, int, int);
 typedef int  (*fn_int)();
+typedef void (*fn_rect)(const CRect&, const CRGBA&);
+typedef void (*fn_void)();
 
 static void* hGTASA = nullptr;
 static float* pAspectRatio = nullptr;
 static fn_iiii emu_glViewport;
 static fn_int OS_ScreenGetWidth, OS_ScreenGetHeight;
+static fn_rect DrawRect;
+static fn_void RenderVertexBuffer;
 
 static int  gRX = 0, gRY = 0, gRW = 0, gRH = 0, gW = 0, gH = 0;
 static bool gActive = false;
-static bool gInFrameStart = false;
-static bool gInGame = false;   // true setelah adegan 3D pertama dirender (bukan loading)
 
-// Hitung area 3D di tengah layar sesuai AspectRatio di ini
 static bool ComputeRect()
 {
     int W = OS_ScreenGetWidth();
@@ -116,46 +118,6 @@ DECL_HOOK(void, CalculateAspectRatio)
     if (cfgEnabled && pAspectRatio) *pAspectRatio = cfgAspect;
 }
 
-// Saat awal frame game membersihkan layar dengan warna langit lalu menggambar
-// gradasi langit. Di sini: bersihkan dengan HITAM, dan gradasi langit dibatasi
-// ke area tengah lewat viewport. Hasilnya bar kiri/kanan jadi hitam.
-DECL_HOOK(void*, RwCameraClear, void* cam, RwRGBA* color, int flags)
-{
-    if (gInFrameStart)
-    {
-        static RwRGBA black = { 0, 0, 0, 255 };
-        return RwCameraClear(cam, &black, flags);
-    }
-    return RwCameraClear(cam, color, flags);
-}
-
-#define FRAME_START_HOOK(NAME)                                                         \
-DECL_HOOK(void, NAME, short a, short b, short c, short d, short e, short f, short g)  \
-{                                                                                      \
-    static int logCount = 0;                                                           \
-    bool ok = gInGame && ComputeRect();                                                \
-    if (logCount < 3)                                                                  \
-    {                                                                                  \
-        char buf[140];                                                                 \
-        snprintf(buf, sizeof(buf), #NAME " #%d ok=%d x=%d w=%d y=%d h=%d",            \
-                 logCount, (int)ok, gRX, gRW, gRY, gRH);                               \
-        FileLog(buf);                                                                  \
-        logCount++;                                                                    \
-    }                                                                                  \
-    if (ok)                                                                            \
-    {                                                                                  \
-        gInFrameStart = true;                                                          \
-        emu_glViewport(gRX, gRY, gRW, gRH);                                            \
-        NAME(a, b, c, d, e, f, g);                                                     \
-        emu_glViewport(0, 0, gW, gH);                                                  \
-        gInFrameStart = false;                                                         \
-    }                                                                                  \
-    else NAME(a, b, c, d, e, f, g);                                                    \
-}
-
-FRAME_START_HOOK(DoRWStuffStartOfFrame)
-FRAME_START_HOOK(DoRWStuffStartOfFrame_Horizon)
-
 // Adegan 3D dibatasi ke area tengah; HUD dan tombol tetap di layar penuh.
 DECL_HOOK(void, RenderScene, bool flag)
 {
@@ -170,16 +132,52 @@ DECL_HOOK(void, RenderScene, bool flag)
         logCount++;
     }
     if (!ok) { RenderScene(flag); return; }
-    gInGame = true;
 
     emu_glViewport(gRX, gRY, gRW, gRH);
     RenderScene(flag);
     emu_glViewport(0, 0, gW, gH);
 }
 
+// Percobaan bar hitam: gambar kotak hitam lalu langsung "flush" buffer sprite
+// supaya benar-benar tampil. Dijalankan sebelum HUD, jadi HUD tidak tertimpa.
+DECL_HOOK(void, Render2dStuff)
+{
+    static int logCount = 0;
+    if (logCount < 3)
+    {
+        char buf[140];
+        snprintf(buf, sizeof(buf), "Render2dStuff #%d aktif=%d x=%d w=%d layar=%dx%d",
+                 logCount, (int)gActive, gRX, gRW, gW, gH);
+        FileLog(buf);
+        logCount++;
+    }
+
+    if (gActive && DrawRect)
+    {
+        CRGBA black = { 0, 0, 0, 255 };
+        float W = (float)gW, H = (float)gH;
+        if (gRX > 0)
+        {
+            CRect l = { 0.0f, H, (float)gRX, 0.0f };
+            DrawRect(l, black);
+            CRect r = { (float)(gRX + gRW), H, W, 0.0f };
+            DrawRect(r, black);
+        }
+        if (gRY > 0)
+        {
+            CRect t = { 0.0f, (float)gRY, W, 0.0f };
+            DrawRect(t, black);
+            CRect bt = { 0.0f, H, W, (float)(gRY + gRH) };
+            DrawRect(bt, black);
+        }
+        if (RenderVertexBuffer) RenderVertexBuffer();
+    }
+    Render2dStuff();
+}
+
 extern "C" void OnModLoad()
 {
-    FileLog("== WideFix v2.4 ==");
+    FileLog("== WideFix v2.5 ==");
     LoadConfig();
     FileLog(cfgEnabled ? "Config: aktif" : "Config: mati");
 
@@ -200,12 +198,17 @@ extern "C" void OnModLoad()
 
     HOOKSYM(CalculateAspectRatio, hGTASA, "_ZN5CDraw20CalculateAspectRatioEv");
     HOOKSYM(RenderScene, hGTASA, "_Z11RenderSceneb");
+
     if (cfgBlackBars)
     {
-        FileLog("BlackBars aktif (percobaan)");
-        HOOKSYM(RwCameraClear, hGTASA, "_Z13RwCameraClearP8RwCameraP6RwRGBAi");
-        HOOKSYM(DoRWStuffStartOfFrame, hGTASA, "_Z21DoRWStuffStartOfFramesssssss");
-        HOOKSYM(DoRWStuffStartOfFrame_Horizon, hGTASA, "_Z29DoRWStuffStartOfFrame_Horizonsssssss");
+        DrawRect           = (fn_rect)aml->GetSym(hGTASA, "_ZN9CSprite2d8DrawRectERK5CRectRK5CRGBA");
+        RenderVertexBuffer = (fn_void)aml->GetSym(hGTASA, "_ZN9CSprite2d18RenderVertexBufferEv");
+        if (DrawRect)
+        {
+            HOOKSYM(Render2dStuff, hGTASA, "_Z13Render2dStuffv");
+            FileLog("BlackBars aktif (percobaan)");
+        }
+        else FileLog("BlackBars: simbol DrawRect tidak ditemukan");
     }
     FileLog("Hook terpasang - SELESAI");
 }
