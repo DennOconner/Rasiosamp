@@ -88,6 +88,27 @@ DECL_HOOK(void, CalculateAspectRatio)
     if (cfgEnabled && pAspectRatio) *pAspectRatio = cfgAspect;
 }
 
+static void DrawBars()
+{
+    if (!gActive || !DrawRect) return;
+    CRGBA black = { 0, 0, 0, 255 };
+    float W = (float)gW, H = (float)gH;
+    if (gRX > 0)
+    {
+        CRect l = { 0.0f, H, (float)gRX, 0.0f };
+        DrawRect(l, black);
+        CRect r = { (float)(gRX + gRW), H, W, 0.0f };
+        DrawRect(r, black);
+    }
+    if (gRY > 0)
+    {
+        CRect t = { 0.0f, (float)gRY, W, 0.0f };
+        DrawRect(t, black);
+        CRect bt = { 0.0f, H, W, (float)(gRY + gRH) };
+        DrawRect(bt, black);
+    }
+}
+
 // Hanya adegan 3D yang dipersempit lewat viewport.
 DECL_HOOK(void, RenderScene, bool flag)
 {
@@ -132,30 +153,22 @@ DECL_HOOK(void, RenderScene, bool flag)
     emu_glViewport(rx, ry, rw, rh);
     RenderScene(flag);
     emu_glViewport(0, 0, W, H);   // HUD dan tombol kembali ke layar penuh
+    DrawBars();                   // percobaan 1: gambar bar tepat setelah adegan 3D
 }
 
 // Gambar bar hitam SEBELUM HUD, jadi HUD dan tombol tetap di atasnya.
 DECL_HOOK(void, Render2dStuff)
 {
-    if (gActive && DrawRect)
+    static int logCount = 0;
+    if (logCount < 3)
     {
-        CRGBA black = { 0, 0, 0, 255 };
-        float W = (float)gW, H = (float)gH;
-        if (gRX > 0)
-        {
-            CRect l = { 0.0f, H, (float)gRX, 0.0f };
-            DrawRect(l, black);
-            CRect r = { (float)(gRX + gRW), H, W, 0.0f };
-            DrawRect(r, black);
-        }
-        if (gRY > 0)
-        {
-            CRect t = { 0.0f, (float)gRY, W, 0.0f };
-            DrawRect(t, black);
-            CRect bt = { 0.0f, H, W, (float)(gRY + gRH) };
-            DrawRect(bt, black);
-        }
+        char b[160];
+        snprintf(b, sizeof(b), "Render2dStuff #%d aktif=%d area3D x=%d w=%d y=%d h=%d layar=%dx%d",
+                 logCount, (int)gActive, gRX, gRW, gRY, gRH, gW, gH);
+        FileLog(b);
+        logCount++;
     }
+    DrawBars();                   // percobaan 2: gambar bar tepat sebelum HUD
     Render2dStuff();
 }
 
