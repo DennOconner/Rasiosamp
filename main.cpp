@@ -120,6 +120,16 @@ DECL_HOOK(void, RenderScene, bool flag)
     glGetFloatv_(GL_COLOR_CLEAR_VALUE, cc);
     bool scissorWas = glIsEnabled_(GL_SCISSOR_TEST);
 
+    static int logCount = 0;
+    if (logCount < 10)
+    {
+        char b[200];
+        snprintf(b, sizeof(b), "RenderScene #%d flag=%d vp=%d,%d,%d,%d scissor=%d,%d,%d,%d scissorOn=%d",
+                 logCount, (int)flag, vp[0], vp[1], vp[2], vp[3], sc[0], sc[1], sc[2], sc[3], (int)scissorWas);
+        FileLog(b);
+        logCount++;
+    }
+
     int W = vp[2], H = vp[3];
     float screenAspect = (float)W / (float)H;
     int rx = vp[0], ry = vp[1], rw = W, rh = H;
