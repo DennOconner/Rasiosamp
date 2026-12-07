@@ -380,7 +380,7 @@ extern "C" void OnModLoad()
     if (!hGTASA) { FileLog("ERROR: libGTASA.so tidak ditemukan"); return; }
 
     pAspectRatio       = (float*)aml->GetSym(hGTASA, "_ZN5CDraw15ms_fAspectRatioE");
-    void* vpSym        = aml->GetSym(hGTASA, "_Z14emu_glViewportiiii");
+    void* vpSym        = (void*)aml->GetSym(hGTASA, "_Z14emu_glViewportiiii");
     emu_glViewport     = (void (*)(int, int, int, int))vpSym;
     OS_ScreenGetWidth  = (fn_int)aml->GetSym(hGTASA, "_Z17OS_ScreenGetWidthv");
     OS_ScreenGetHeight = (fn_int)aml->GetSym(hGTASA, "_Z18OS_ScreenGetHeightv");
