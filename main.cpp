@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-MYMOD(net.kamu.widescreen, WideFix, 3.3, KamuDev)
+MYMOD(net.kamu.widescreen, WideFix, 3.5, KamuDev)
 
 #define BASEDIR  "/storage/emulated/0/Android/data/com.sampmobilerp.game/files/"
 #define LOGFILE  BASEDIR "WideFix_log.txt"
@@ -26,6 +26,8 @@ static int   cfgRadarOffsetY = 0;    // tambahan geser radar (piksel, + = bawah)
 static int   cfgTopRightShiftX = 0;  // geser info kanan atas ke kiri (piksel), 0 = mati
 static float cfgRegionX = 0.80f;     // wilayah "kanan atas": x lebih besar dari ini (x lebar layar)
 static float cfgRegionY = 0.20f;     // dan y lebih kecil dari ini (x tinggi layar)
+static int   cfgBarOverlap = 2;      // bar hitam menutup sekian piksel ke dalam area (menghilangkan garis tipis di tepi)
+static int   cfgFixWeapons = 1;      // 1 = senjata yang dipegang ikut digambar di area 16:9
 static int   cfgFixEffects = 1;      // 1 = efek (cahaya lampu/corona) ikut digambar di area 16:9
 static int   cfgFixViewport = 0;     // 1 = paksa viewport tetap di area 16:9 selama adegan 3D (perbaiki lampu/objek yang meleset)
 static int   cfgOnlyFromSamp = 1;    // 1 = hanya geser gambar/teks yang digambar oleh libsamp (textdraw server)
@@ -77,6 +79,8 @@ static void LoadConfig()
             fprintf(f, "FixViewport=0\n");
             fprintf(f, "; 1 = cahaya lampu dan efek ikut di area 16:9 (0 = mati)\n");
             fprintf(f, "FixEffects=1\n");
+            fprintf(f, "; 1 = senjata yang dipegang ikut di area 16:9 (0 = mati)\n");
+            fprintf(f, "FixWeapons=1\n");
             fprintf(f, "; Zona: Zone1=kiri,atas,kanan,bawah,geserX,geserY (posisi 0..1, geser dalam piksel)\n");
             fprintf(f, ";Zone1=0.80,0.00,1.00,0.20,-190,0\n");
             fprintf(f, ";Zone2=0.78,0.86,1.00,0.97,-160,0\n");
@@ -105,6 +109,8 @@ static void LoadConfig()
         else if (!strcmp(line, "OnlyFromSamp")) cfgOnlyFromSamp = atoi(val);
         else if (!strcmp(line, "FixViewport")) cfgFixViewport = atoi(val);
         else if (!strcmp(line, "FixEffects")) cfgFixEffects = atoi(val);
+        else if (!strcmp(line, "FixWeapons")) cfgFixWeapons = atoi(val);
+        else if (!strcmp(line, "BarOverlap")) cfgBarOverlap = atoi(val);
         else if (!strncmp(line, "Zone", 4) && gZoneCount < 8)
         {
             Zone z;
@@ -134,6 +140,7 @@ typedef void (*fn_void)();
 static void* hGTASA = nullptr;
 static float* pAspectRatio = nullptr;
 static bool gInRender = false;      // true selama adegan 3D sedang digambar
+static bool gInEffects = false;     // true selama RenderEffects berjalan
 static int  gVpFixLog = 0;
 static fn_int OS_ScreenGetWidth, OS_ScreenGetHeight;
 static fn_rect DrawRect;
@@ -203,7 +210,32 @@ DECL_HOOK(void, RenderEffects)
         return;
     }
     emu_glViewport(gRX, gRY, gRW, gRH);
+    gInEffects = true;
     RenderEffects();
+    gInEffects = false;
+    emu_glViewport(0, 0, gW, gH);
+}
+
+// Senjata yang dipegang pemain digambar di fungsi ini. Kalau dipanggil di luar adegan 3D
+// dan di luar RenderEffects, viewport-nya layar penuh dan senjata meleset dari tangan.
+DECL_HOOK(void, RenderWeaponPedsForPC)
+{
+    static int logCount = 0;
+    if (logCount < 4)
+    {
+        char buf[140];
+        snprintf(buf, sizeof(buf), "RenderWeaponPedsForPC #%d aktif=%d dalamRenderScene=%d dalamEffects=%d",
+                 logCount, (int)gActive, (int)gInRender, (int)gInEffects);
+        FileLog(buf);
+        logCount++;
+    }
+    if (!gActive || !cfgFixWeapons || gInRender || gInEffects)
+    {
+        RenderWeaponPedsForPC();
+        return;
+    }
+    emu_glViewport(gRX, gRY, gRW, gRH);
+    RenderWeaponPedsForPC();
     emu_glViewport(0, 0, gW, gH);
 }
 
@@ -350,18 +382,19 @@ DECL_HOOK(void, Render2dStuff)
         CRGBA black = { 0, 0, 0, 255 };
         float W = (float)gW, H = (float)gH;
         gDrawingBars = true;
+        float ov = (float)(cfgBarOverlap < 0 ? 0 : (cfgBarOverlap > 20 ? 20 : cfgBarOverlap));
         if (gRX > 0)
         {
-            CRect l = { 0.0f, 0.0f, (float)gRX, H };
+            CRect l = { 0.0f, 0.0f, (float)gRX + ov, H };
             DrawRect(l, black);
-            CRect r = { (float)(gRX + gRW), 0.0f, W, H };
+            CRect r = { (float)(gRX + gRW) - ov, 0.0f, W, H };
             DrawRect(r, black);
         }
         if (gRY > 0)
         {
-            CRect t = { 0.0f, 0.0f, W, (float)gRY };
+            CRect t = { 0.0f, 0.0f, W, (float)gRY + ov };
             DrawRect(t, black);
-            CRect bt = { 0.0f, (float)(gRY + gRH), W, H };
+            CRect bt = { 0.0f, (float)(gRY + gRH) - ov, W, H };
             DrawRect(bt, black);
         }
         if (RenderVertexBuffer) RenderVertexBuffer();
@@ -372,7 +405,7 @@ DECL_HOOK(void, Render2dStuff)
 
 extern "C" void OnModLoad()
 {
-    FileLog("== WideFix v3.3 ==");
+    FileLog("== WideFix v3.5 ==");
     LoadConfig();
     FileLog(cfgEnabled ? "Config: aktif" : "Config: mati");
 
@@ -403,6 +436,11 @@ extern "C" void OnModLoad()
     {
         HOOKSYM(RenderEffects, hGTASA, "_Z13RenderEffectsv");
         FileLog("FixEffects aktif");
+    }
+    if (cfgFixWeapons)
+    {
+        HOOKSYM(RenderWeaponPedsForPC, hGTASA, "_ZN18CVisibilityPlugins21RenderWeaponPedsForPCEv");
+        FileLog("FixWeapons aktif");
     }
 
     if (cfgBlackBars)
